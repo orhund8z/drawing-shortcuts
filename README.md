@@ -2,6 +2,8 @@
 
 Single-key shortcuts and ready-made system design shapes for the drawing window in Google Docs™.
 
+**[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/bbfiobpdhjfbfmpaeeepngjjaglilpho)** · [Watch the 43-second demo](https://www.youtube.com/watch?v=8nqj6Wk2N4Q)
+
 ![A system design diagram drawn with the shortcuts](docs/store/screenshot-1-system-design.png)
 
 It works in **Insert > Drawing > New** inside a document, and in standalone drawings at `docs.google.com/drawings`.
@@ -34,7 +36,11 @@ Press `X` to show the components. Press a number, then click the canvas. Press t
 
 Shortcuts pause while you type in a shape. If a shape is selected but you are not typing yet, start with a capital letter to type into it.
 
-## Install from source
+## Install
+
+Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/bbfiobpdhjfbfmpaeeepngjjaglilpho), then reload any open Google Docs tabs.
+
+### From source
 
 1. Download or clone this repository.
 2. Open `chrome://extensions`.

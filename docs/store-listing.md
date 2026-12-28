@@ -35,3 +35,7 @@ Google Docs and Google Drawings are trademarks of Google LLC. Use of these trade
 **Support:** https://github.com/orhund8z/drawing-shortcuts/issues
 
 **Images** (in `docs/store/`): `screenshot-1-system-design.png`, `screenshot-2-flowchart.png`, `screenshot-3-help.png` (1280x800, in this order) and `promo-440x280.png` (small promo tile).
+
+**Store page:** https://chromewebstore.google.com/detail/bbfiobpdhjfbfmpaeeepngjjaglilpho
+
+**Video:** https://www.youtube.com/watch?v=8nqj6Wk2N4Q
