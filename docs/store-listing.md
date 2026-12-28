@@ -1,0 +1,31 @@
+# Chrome Web Store listing
+
+**Name:** Drawing Shortcuts for Google Docs™
+
+**Summary:** Single-key shortcuts and ready-made system design shapes for the drawing window in Google Docs™.
+
+**Description:**
+
+Draw faster in Google Docs™. Press one key to pick a tool instead of opening menus.
+
+- V select, R rectangle, D diamond, O oval
+- A arrow, C connector, L line, P scribble
+- T text box, N note, E eraser
+- Press X for system design components: user, DNS, CDN, load balancer, API gateway, service, cache, database, queue and object storage. Press a number and click the canvas to place a shape with its colour and label.
+- Press ? for help, or to turn the shortcuts off.
+
+Works in Insert > Drawing > New and in standalone Google Drawings™.
+
+No special permissions, no network requests, no data collection. Open source: https://github.com/orhund8z/drawing-shortcuts
+
+Made by Orhun Dalabasmaz.
+
+Google Docs and Google Drawings are trademarks of Google LLC. Use of these trademarks is subject to Google Permissions. This extension is not affiliated with or endorsed by Google.
+
+**Single purpose:** Adds keyboard shortcuts and ready-made shapes to the Google Docs drawing window.
+
+**Host access justification:** The content script runs on docs.google.com/document and docs.google.com/drawings because the drawing window opens there. It reads the page only to find the drawing toolbar and canvas.
+
+**Data use:** No user data is collected or transmitted.
+
+**Support:** https://github.com/orhund8z/drawing-shortcuts/issues

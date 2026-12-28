@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Drawing Shortcuts for Google Docs™",
-  "version": "3.1.2",
+  "version": "3.2.0",
   "description": "Single-key shortcuts and ready-made system design shapes for the drawing window in Google Docs™.",
   "content_scripts": [
     {
@@ -21,5 +21,6 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "homepage_url": "https://github.com/orhund8z/drawing-shortcuts"
 }
