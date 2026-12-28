@@ -113,8 +113,7 @@
       await waitFor(() => !hasSelection(doc), 'empty selection');
     }
   };
-  const closeMenus = (doc) => { // Google closes its menus on a press outside them
-    if (!all(doc, '.goog-menu').length) return;
+  const closeMenus = (doc) => { // Google closes menus and palettes on a press outside them
     const view = doc.defaultView;
     doc.body.dispatchEvent(new view.MouseEvent('mousedown', { bubbles: true, cancelable: true, view, button: 0 }));
   };

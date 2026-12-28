@@ -1,0 +1,13 @@
+{
+  "name": "drawing-shortcuts",
+  "private": true,
+  "license": "MIT",
+  "author": "Orhun Dalabasmaz",
+  "scripts": {
+    "test": "node --check content.js && playwright test",
+    "package": "sh scripts/package.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}
