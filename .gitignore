@@ -1,0 +1,19 @@
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Dependencies and test output
+node_modules/
+test-results/
+playwright-report/
+
+# Packaged extension
+dist/
+*.zip
+
+# Never commit extension signing keys or local settings
+*.pem
+*.crx
+.env
