@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Drawing Shortcuts for Google Docs™",
+  "version": "3.1.2",
+  "description": "Single-key shortcuts and ready-made system design shapes for the drawing window in Google Docs™.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://docs.google.com/document/*",
+        "https://docs.google.com/drawings/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "short_name": "Drawing Shortcuts",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

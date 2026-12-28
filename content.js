@@ -1,0 +1,457 @@
+(() => {
+  // Only one copy may run per page: a newly loaded copy tells older ones to stop.
+  const TAKEOVER = 'drawing-shortcuts-takeover';
+  document.dispatchEvent(new CustomEvent(TAKEOVER));
+  const life = new AbortController();
+
+  // EDIT HERE. One entry per tool, in toolbar order.
+  //   button: id of a Google toolbar button
+  //   line:   line | arrow | elbow-connector | curved-connector | curve | polygon | scribble
+  //   shape:  [label, position in the Shapes menu] (position is used if the UI is not English)
+  //   icon:   SVG path on a 24x24 grid
+  const TOOLS = [
+    { key: 'v', name: 'Select', button: 'selectButton', icon: 'M5 4l6 15 2.5-6.5L20 10z' },
+    { key: 'r', name: 'Rectangle', shape: ['Rectangle', 0], icon: 'M5 5h14v14H5z' },
+    { key: 'd', name: 'Diamond', shape: ['Diamond', 17], icon: 'M12 3l9 9-9 9-9-9z' },
+    { key: 'o', name: 'Oval', shape: ['Oval', 12], icon: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z' },
+    { key: 'a', name: 'Arrow', line: 'arrow', icon: 'M4 12h16M15 7l5 5-5 5' },
+    { key: 'l', name: 'Line', line: 'line', icon: 'M4 12h16' },
+    { key: 'p', name: 'Scribble', line: 'scribble', icon: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4' },
+    { key: 't', name: 'Text box', button: 'textboxButton', icon: 'M5 7V5h14v2M12 5v14M9 19h6' },
+    { key: 'n', name: 'Note', shape: ['Folded Corner', 40], icon: 'M5 5h14v9l-5 5H5zM14 19v-5h5M8 9h8M8 12h5' },
+    { key: 'e', name: 'Eraser', eraser: true, icon: 'M4 15L14 5l6 6-9 9H8zM9 10l6 6M11 20h9' },
+  ];
+
+  // Extended mode (toggle with X): press the number, click the canvas once.
+  //   shape: same as above    fill: a colour from Google's palette    icon: SVG path
+  const COMPONENTS = [
+    { key: '1', name: 'User', shape: ['Flowchart: Terminator', 56], fill: 'rgb(243, 243, 243)', icon: 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM4 20c0-4 4-6 8-6s8 2 8 6z' },
+    { key: '2', name: 'DNS', shape: ['Hexagon', 19], fill: 'rgb(217, 210, 233)', icon: 'M7 5h10l4 7-4 7H7l-4-7z' },
+    { key: '3', name: 'CDN', shape: ['Cloud', 46], fill: 'rgb(208, 224, 227)', icon: 'M7 18a4 4 0 0 1 0-8a5 5 0 0 1 9.5-1.5A4.5 4.5 0 0 1 17 18z' },
+    { key: '4', name: 'Load Balancer', short: 'LB', shape: ['Trapezoid', 16], fill: 'rgb(252, 229, 205)', icon: 'M7 6h10l4 12H3z' },
+    { key: '5', name: 'API Gateway', short: 'Gateway', shape: ['Flowchart: Predefined Process', 52], fill: 'rgb(252, 229, 205)', icon: 'M3 6h18v12H3zM7 6v12M17 6v12' },
+    { key: '6', name: 'Service', shape: ['Rounded Rectangle', 1], fill: 'rgb(207, 226, 243)', icon: 'M6 6h12a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3z' },
+    { key: '7', name: 'Cache', shape: ['Can', 34], fill: 'rgb(244, 204, 204)', icon: 'M4 7c0-4 16-4 16 0v10c0 4-16 4-16 0zM4 7c0 4 16 4 16 0' },
+    { key: '8', name: 'Database', shape: ['Can', 34], fill: 'rgb(207, 226, 243)', icon: 'M4 7c0-4 16-4 16 0v10c0 4-16 4-16 0zM4 7c0 4 16 4 16 0' },
+    { key: '9', name: 'Queue', shape: ['Flowchart: Direct Access Storage', 74], fill: 'rgb(255, 242, 204)', icon: 'M6 6h12c4 0 4 12 0 12H6c-4 0-4-12 0-12zM18 6c-4 0-4 12 0 12' },
+    { key: '0', name: 'Object Storage', short: 'Storage', shape: ['Cube', 35], fill: 'rgb(217, 234, 211)', icon: 'M3 8l4-4h14v12l-4 4H3zM3 8h14v12M17 8l4-4' },
+  ].map((c) => ({ ...c, component: true }));
+  const COMPONENT_SIZE = [176, 94]; // pixels at 100% zoom
+  const MODE = { key: 'x', name: 'System design components', mode: true, icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6' };
+
+  const visible = (el) => !!el && el.getBoundingClientRect().width > 0;
+  const all = (doc, sel) => [...doc.querySelectorAll(sel)].filter(visible);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const childFrames = (doc) => [...doc.querySelectorAll('iframe')].filter((f) => {
+    try { return !!f.contentDocument; } catch { return false; }
+  });
+  const findDrawing = () => {
+    for (const frame of [null, ...childFrames(document)]) {
+      const doc = frame ? frame.contentDocument : document;
+      if (visible(doc.getElementById('shapeButton'))) return { doc, frame };
+    }
+    return null;
+  };
+
+  // ---- Panel state -------------------------------------------------------
+  const hasSelection = (doc) => visible(doc.getElementById('lineColorMenuButton'));
+  // The ruler shows indent markers only while the caret is inside text. If the
+  // ruler is hidden we cannot tell, so any selection counts as editing (safe side).
+  const isEditing = (doc) => all(doc, '.docs-ruler-indent-start').length > 0
+    || (hasSelection(doc) && !all(doc, '[class*="docs-ruler-face"]').length);
+
+  // ---- Actions -----------------------------------------------------------
+  const click = (el) => {
+    const r = el.getBoundingClientRect();
+    const view = el.ownerDocument.defaultView;
+    for (const type of ['mouseover', 'mousemove', 'mousedown', 'mouseup', 'click']) {
+      el.dispatchEvent(new view.MouseEvent(type, {
+        bubbles: true, cancelable: true, view, button: 0,
+        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+      }));
+    }
+  };
+  const waitFor = async (fn, what) => {
+    for (let i = 0; i < 75; i++) {
+      const found = fn();
+      if (found) return found;
+      await sleep(20);
+    }
+    throw new Error(`${what} not found; Google may have changed the panel`);
+  };
+  const typingTarget = (doc) => {
+    const inner = doc.querySelector('.docs-texteventtarget-iframe').contentDocument;
+    return { target: inner.querySelector('[contenteditable="true"]') || inner.body, view: inner.defaultView };
+  };
+  const pressKey = (doc, key, keyCode) => {
+    const { target, view } = typingTarget(doc);
+    for (const type of ['keydown', 'keyup']) {
+      target.dispatchEvent(new view.KeyboardEvent(type, {
+        key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true,
+      }));
+    }
+  };
+  const deleteSelection = async (doc) => {
+    if (isEditing(doc)) {
+      pressKey(doc, 'Escape', 27);
+      await waitFor(() => !isEditing(doc), 'shape selection');
+    }
+    if (hasSelection(doc)) pressKey(doc, 'Delete', 46);
+  };
+
+  const pickShape = async (doc, [label, index]) => {
+    const shapesItem = () => {
+      const menu = all(doc, '.goog-menu').find((m) => all(m, '.goog-menuitem').length === 4);
+      return menu && all(menu, '.goog-menuitem')[0]; // "Shapes" is the first entry
+    };
+    if (!shapesItem()) click(doc.getElementById('shapeButton'));
+    click(await waitFor(shapesItem, 'Shapes menu'));
+    click(await waitFor(() => {
+      const cells = all(doc, '.goog-palette-cell');
+      return cells.find((c) => c.getAttribute('aria-label') === label) || cells[index];
+    }, label));
+  };
+
+  const componentSize = (doc) => {
+    const canvas = all(doc, 'svg[viewBox]').find((v) => v.getBoundingClientRect().width > 300);
+    // The page group inside the canvas is scaled by the zoom level.
+    const page = canvas?.querySelector('g[transform*="scale"]');
+    const zoom = page ? page.getScreenCTM().a / canvas.getScreenCTM().a : 1;
+    return COMPONENT_SIZE.map((n) => n * (zoom > 0.1 && zoom < 10 ? zoom : 1));
+  };
+  const setFill = async (doc, colour) => {
+    const button = doc.getElementById('fillColorMenuButton');
+    if (!visible(button)) return;
+    click(button);
+    const swatch = await waitFor(() => {
+      const cells = all(doc, '.docs-material-colorpalette-cell');
+      return cells.length && { cell: cells.find((c) => [c, ...c.querySelectorAll('*')]
+        .some((n) => n.style.backgroundColor === colour)) };
+    }, 'colour palette');
+    click(swatch.cell || button); // unknown colour: just close the palette
+  };
+  const typeText = (doc, text) => {
+    const { target, view } = typingTarget(doc);
+    for (const ch of text) {
+      const code = ch.charCodeAt(0);
+      target.dispatchEvent(new view.KeyboardEvent('keypress', {
+        key: ch, keyCode: code, which: code, charCode: code, bubbles: true, cancelable: true,
+      }));
+    }
+  };
+  const dropComponent = async (doc, component, x, y) => {
+    const view = doc.defaultView;
+    const [w, h] = componentSize(doc);
+    await pickShape(doc, component.shape);
+    await sleep(20);
+    const canvas = doc.elementFromPoint(x, y);
+    const mouse = (type, dx, dy, buttons) => canvas.dispatchEvent(new view.MouseEvent(type, {
+      bubbles: true, cancelable: true, view, button: 0, buttons, detail: 1, clientX: x + dx, clientY: y + dy,
+    }));
+    mouse('mousemove', -w / 2, -h / 2, 0);
+    mouse('mousedown', -w / 2, -h / 2, 1);
+    mouse('mousemove', 0, 0, 1);
+    mouse('mousemove', w / 2, h / 2, 1);
+    mouse('mouseup', w / 2, h / 2, 0);
+    await sleep(30);
+    await waitFor(() => hasSelection(doc), 'new shape');
+    await setFill(doc, component.fill);
+    pressKey(doc, 'Enter', 13);
+    await waitFor(() => isEditing(doc), 'text cursor');
+    typeText(doc, component.label || component.name);
+    await sleep(40);
+    pressKey(doc, 'Escape', 27);
+  };
+
+  let erasing = false;
+  let armed = null;
+  let busy = false;
+  let pending = null; // component waiting for a click on the canvas
+  let queued = null; // shortcut pressed while a component was being drawn
+  let extended = false;
+  try { extended = localStorage.getItem('drawing-shortcuts-extended') === '1'; } catch { /* default */ }
+
+  const run = async (doc, tool) => {
+    erasing = false;
+    armed = null;
+    pending = null;
+    if (tool.component) { pending = tool; return; }
+    if (tool.eraser) {
+      if (hasSelection(doc)) return deleteSelection(doc);
+      click(doc.getElementById('selectButton'));
+      erasing = true;
+      return;
+    }
+    if (tool.button) {
+      click(doc.getElementById(tool.button));
+    } else if (tool.line) {
+      const find = () => all(doc, `.goog-menuitem .sketchy-icon-${tool.line}`)[0];
+      if (!find()) click(doc.getElementById('lineMenuButton'));
+      click((await waitFor(find, tool.name)).closest('.goog-menuitem'));
+    } else {
+      await pickShape(doc, tool.shape);
+    }
+    armed = tool.key;
+  };
+  const work = (doc, job) => {
+    busy = true;
+    job()
+      .catch((err) => console.warn('[Drawing Shortcuts]', err.message))
+      .finally(() => {
+        busy = false;
+        const next = queued;
+        queued = null;
+        if (next) start(doc, next); else refresh();
+      });
+  };
+  const start = (doc, tool) => {
+    if (tool.mode) {
+      extended = !extended;
+      if (!extended) pending = null;
+      try { localStorage.setItem('drawing-shortcuts-extended', extended ? '1' : '0'); } catch { /* not saved */ }
+      refresh();
+    } else if (busy) {
+      queued = tool;
+    } else {
+      work(doc, () => run(doc, tool));
+    }
+  };
+
+  // ---- Keyboard and mouse ------------------------------------------------
+  let typingUntil = 0; // covers the moment before the ruler reflects text editing
+
+  const onKey = (e) => {
+    if (!e.isTrusted) return;
+    const panel = findDrawing();
+    if (!panel) return;
+    const { doc } = panel;
+    if (e.key === 'Escape') { typingUntil = 0; erasing = false; pending = null; refresh(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
+    const tool = e.key.length === 1 && [...TOOLS, MODE, ...(extended ? COMPONENTS : [])]
+      .find((t) => t.key === e.key.toLowerCase());
+    if (busy) { // never mix real keystrokes into a label being typed
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (tool && !e.repeat) start(doc, tool);
+      return;
+    }
+    if (all(doc, '.goog-menu').length) return;
+
+    const now = Date.now();
+    const selected = hasSelection(doc);
+    if (isEditing(doc)) return;
+    if (now < typingUntil) { typingUntil = now + 1000; return; }
+
+    // With a shape selected, a capital letter starts typing into it ("Redis", "DNS").
+    const capital = e.key.length === 1 && e.key !== e.key.toLowerCase();
+    if (!tool || e.shiftKey || (selected && capital)) {
+      if (selected && (e.key.length === 1 || e.key === 'Enter')) typingUntil = now + 1000;
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) start(doc, tool);
+  };
+
+  const canvasOf = (e) => { // the drawing document, if this is a real event on its canvas
+    if (!e.isTrusted) return null;
+    const doc = findDrawing()?.doc;
+    if (!doc || e.target.ownerDocument !== doc) return null;
+    return e.target.closest('[class*="goog-toolbar"], .goog-menu, [class*="docs-ruler"]') ? null : doc;
+  };
+  const onMouseUp = async (e) => {
+    if (!erasing) return;
+    const doc = canvasOf(e);
+    if (!doc) return;
+    await sleep(120); // let Google select whatever was clicked
+    if (erasing && hasSelection(doc)) deleteSelection(doc).catch(() => {});
+  };
+  // While a component is pending, the whole click belongs to us.
+  const onPlace = (e) => {
+    if (!pending || busy || e.button !== 0) return;
+    const doc = canvasOf(e);
+    if (!doc) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type !== 'click') return;
+    const component = pending;
+    pending = null;
+    ghost.remove();
+    work(doc, () => dropComponent(doc, component, e.clientX, e.clientY));
+  };
+  const ghost = document.createElement('div');
+  ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;box-sizing:border-box;display:flex;'
+    + 'align-items:center;justify-content:center;border:1.5px dashed #6965db;border-radius:6px;opacity:.75;'
+    + 'font:12px Arial,sans-serif;color:#1f1f1f';
+  const onMove = (e) => {
+    const doc = pending && !busy && canvasOf(e);
+    if (!doc) { ghost.remove(); return; }
+    const [w, h] = componentSize(doc);
+    ghost.textContent = pending.label || pending.name;
+    ghost.style.background = pending.fill;
+    ghost.style.width = `${w}px`;
+    ghost.style.height = `${h}px`;
+    ghost.style.left = `${e.clientX - w / 2}px`;
+    ghost.style.top = `${e.clientY - h / 2}px`;
+    if (ghost.ownerDocument !== doc || !ghost.isConnected) doc.body.append(ghost);
+  };
+
+  // ---- On-screen toolbar -------------------------------------------------
+  const SVG = 'http://www.w3.org/2000/svg';
+  const buttons = new Map();
+  const makeBar = (label) => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'toolbar');
+    el.setAttribute('aria-label', label);
+    el.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;display:flex;gap:1px;padding:4px;'
+      + 'background:#fff;border:1px solid #dadce0;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.15);'
+      + 'font:10px/1 Arial,sans-serif;user-select:none';
+    return el;
+  };
+  const bar = makeBar('Drawing shortcuts');
+  const extendedBar = makeBar('System design components');
+  const addButton = (parent, tool) => {
+    const width = tool.component ? 58 : 30;
+    const b = document.createElement('div');
+    b.setAttribute('role', 'button');
+    b.title = `${tool.name} (${tool.key.toUpperCase()})`;
+    b.setAttribute('aria-label', b.title);
+    b.style.cssText = `position:relative;width:${width}px;height:${tool.component ? 42 : 34}px;`
+      + 'border-radius:8px;cursor:pointer;color:#1f1f1f';
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.style.cssText = `position:absolute;left:${(width - 20) / 2 - (tool.component ? 0 : 2)}px;top:${tool.component ? 4 : 6}px;`
+      + `width:20px;height:20px;fill:${tool.fill || 'none'};`
+      + 'stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;pointer-events:none';
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', tool.icon);
+    svg.append(path);
+    const key = document.createElement('span');
+    key.textContent = tool.key.toUpperCase();
+    key.style.cssText = `position:absolute;right:${tool.component ? 5 : 2}px;${tool.component ? 'top:4px' : 'bottom:3px'};`
+      + 'color:#5f6368;pointer-events:none';
+    b.append(svg, key);
+    if (tool.component) {
+      const text = document.createElement('span');
+      text.textContent = tool.short || tool.name;
+      text.style.cssText = 'position:absolute;left:0;right:0;bottom:4px;text-align:center;pointer-events:none';
+      b.append(text);
+    }
+    // Keep keyboard focus in the drawing, and hide the click from Google's dialog.
+    for (const type of ['pointerdown', 'mousedown', 'mouseup']) {
+      b.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
+    }
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const doc = findDrawing()?.doc;
+      if (doc) start(doc, tool);
+    });
+    buttons.set(tool.key, b);
+    parent.append(b);
+  };
+  [...TOOLS, MODE].forEach((t) => addButton(bar, t));
+  COMPONENTS.forEach((t) => addButton(extendedBar, t));
+
+  // Relative correction, so transformed ancestors do not matter.
+  const moveTo = (el, x, y) => {
+    const r = el.getBoundingClientRect();
+    if (Math.abs(x - r.left) > 1) el.style.left = `${parseFloat(el.style.left) + x - r.left}px`;
+    if (Math.abs(y - r.top) > 1) el.style.top = `${parseFloat(el.style.top) + y - r.top}px`;
+  };
+  // Free horizontal space in the dialog header, measured on the text itself.
+  const headerSpace = (host, bottom, left, right) => {
+    const title = [...host.querySelectorAll('h2 span')].find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.width < 300 && r.bottom < bottom;
+    });
+    if (!title) return { start: left + 127, end: right };
+    const start = title.getBoundingClientRect().right;
+    let end = right;
+    const walker = document.createTreeWalker(title.closest('h2').parentElement, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.data.trim() || bar.contains(node)) continue;
+      range.selectNodeContents(node);
+      const r = range.getBoundingClientRect();
+      if (r.width > 0 && r.bottom < bottom && r.left > start) end = Math.min(end, r.left);
+    }
+    return { start, end };
+  };
+
+  const place = ({ frame }) => {
+    const host = frame?.closest('dialog, [role="dialog"]') || document.body;
+    if (bar.parentNode !== host) host.append(bar);
+    if (!extended) extendedBar.remove();
+    else if (extendedBar.parentNode !== host) host.append(extendedBar);
+
+    const size = bar.getBoundingClientRect();
+    const f = frame ? frame.getBoundingClientRect() : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const left = Math.max(f.left, 0);
+    const right = Math.min(f.right, innerWidth);
+    const bottom = Math.min(f.bottom, innerHeight);
+    if (frame) { // centred in the dialog header, between the title and "Auto-saved at ..."
+      const y = Math.max(f.top - size.height - 24, 4);
+      const { start, end } = headerSpace(host, f.top, left, right);
+      const centred = (left + right - size.width) / 2;
+      moveTo(bar, Math.max(start + 8, Math.min(centred, end - size.width - 8)), y);
+    } else {
+      moveTo(bar, (innerWidth - size.width) / 2, bottom - size.height - 16);
+    }
+    if (extended) {
+      const e = extendedBar.getBoundingClientRect();
+      const y = bottom - e.height - (frame ? 12 : size.height + 24);
+      moveTo(extendedBar, Math.max(left + 4, (left + right - e.width) / 2), y);
+    }
+  };
+
+  const refresh = () => {
+    if (life.signal.aborted) return;
+    const panel = findDrawing();
+    if (!panel) {
+      bar.remove();
+      extendedBar.remove();
+      ghost.remove();
+      erasing = false;
+      armed = null;
+      pending = null;
+      return;
+    }
+    if (!pending) ghost.remove();
+    place(panel);
+    const checked = (id) => panel.doc.getElementById(id)?.classList.contains('goog-toolbar-button-checked');
+    if (!busy && checked('selectButton')) armed = null;
+    const active = pending ? pending.key : erasing ? 'e' : checked('selectButton') ? 'v' : checked('textboxButton') ? 't' : armed;
+    for (const [key, b] of buttons) {
+      const on = key === active || (key === MODE.key && extended);
+      b.style.background = on ? '#e0dfff' : 'transparent';
+      b.setAttribute('aria-pressed', String(on));
+    }
+  };
+
+  // Keystrokes land in nested iframes that Google creates on demand.
+  // Adding the same listener twice is a no-op, so re-attaching is safe.
+  const listen = { capture: true, signal: life.signal };
+  const attach = (doc) => {
+    const view = doc.defaultView;
+    if (view) {
+      view.addEventListener('keydown', onKey, listen);
+      view.addEventListener('mouseup', onMouseUp, listen);
+      view.addEventListener('mousemove', onMove, listen);
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        view.addEventListener(type, onPlace, listen);
+      }
+    }
+    childFrames(doc).forEach((f) => attach(f.contentDocument));
+  };
+  const tick = () => { attach(document); refresh(); };
+  tick();
+  const timer = setInterval(tick, 300);
+  document.addEventListener(TAKEOVER, () => {
+    clearInterval(timer);
+    life.abort();
+    [bar, extendedBar, ghost].forEach((el) => el.remove());
+  }, { once: true });
+})();
