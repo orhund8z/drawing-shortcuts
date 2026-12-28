@@ -100,7 +100,24 @@
     if (hasSelection(doc)) pressKey(doc, 'Delete', 46);
   };
 
+  const clearSelection = async (doc) => {
+    if (isEditing(doc)) {
+      pressKey(doc, 'Escape', 27);
+      await waitFor(() => !isEditing(doc), 'shape selection');
+    }
+    if (hasSelection(doc)) {
+      pressKey(doc, 'Escape', 27);
+      await waitFor(() => !hasSelection(doc), 'empty selection');
+    }
+  };
+  const closeMenus = (doc) => { // Google closes its menus on a press outside them
+    if (!all(doc, '.goog-menu').length) return;
+    const view = doc.defaultView;
+    doc.body.dispatchEvent(new view.MouseEvent('mousedown', { bubbles: true, cancelable: true, view, button: 0 }));
+  };
+
   const pickShape = async (doc, [label, index]) => {
+    const english = /^en\b/i.test(doc.documentElement.lang || document.documentElement.lang);
     const shapesItem = () => {
       const menu = all(doc, '.goog-menu').find((m) => all(m, '.goog-menuitem').length === 4);
       return menu && all(menu, '.goog-menuitem')[0]; // "Shapes" is the first entry
@@ -109,7 +126,7 @@
     click(await waitFor(shapesItem, 'Shapes menu'));
     click(await waitFor(() => {
       const cells = all(doc, '.goog-palette-cell');
-      return cells.find((c) => c.getAttribute('aria-label') === label) || cells[index];
+      return cells.find((c) => c.getAttribute('aria-label') === label) || (!english && cells[index]);
     }, label));
   };
 
@@ -143,6 +160,7 @@
   const dropComponent = async (doc, component, x, y) => {
     const view = doc.defaultView;
     const [w, h] = componentSize(doc);
+    await clearSelection(doc); // otherwise an old selection could pass for the new shape
     await pickShape(doc, component.shape);
     await sleep(20);
     const canvas = doc.elementFromPoint(x, y);
@@ -168,7 +186,7 @@
   let armed = null;
   let busy = false;
   let pending = null; // component waiting for a click on the canvas
-  let queued = null; // shortcut pressed while a component was being drawn
+  let queue = []; // { tool, at } entries added while a component was being drawn
   let extended = false;
   try { extended = localStorage.getItem('drawing-shortcuts-extended') === '1'; } catch { /* default */ }
 
@@ -197,13 +215,23 @@
   const work = (doc, job) => {
     busy = true;
     job()
-      .catch((err) => console.warn('[Drawing Shortcuts]', err.message))
+      .catch((err) => {
+        console.warn('[Drawing Shortcuts]', err.message);
+        closeMenus(doc); // an open menu would block every shortcut
+        notify(err.message);
+      })
       .finally(() => {
         busy = false;
-        const next = queued;
-        queued = null;
-        if (next) start(doc, next); else refresh();
+        const next = queue.shift();
+        if (!next || !visible(doc.getElementById('shapeButton'))) { queue = []; refresh(); return; }
+        if (next.at) work(doc, () => dropComponent(doc, next.tool, ...next.at));
+        else start(doc, next.tool);
       });
+  };
+  // Clicks that arrive while busy belong to the last queued component.
+  const enqueue = (tool) => {
+    if (queue.length && !queue[queue.length - 1].at) queue.pop();
+    queue.push({ tool, at: null });
   };
   const start = (doc, tool) => {
     if (tool.mode) {
@@ -212,7 +240,7 @@
       try { localStorage.setItem('drawing-shortcuts-extended', extended ? '1' : '0'); } catch { /* not saved */ }
       refresh();
     } else if (busy) {
-      queued = tool;
+      enqueue(tool);
     } else {
       work(doc, () => run(doc, tool));
     }
@@ -221,22 +249,32 @@
   // ---- Keyboard and mouse ------------------------------------------------
   let typingUntil = 0; // covers the moment before the ruler reflects text editing
 
+  const toolFor = (e) => {
+    // On layouts such as AZERTY the digit row needs Shift, so use the physical key.
+    const digit = !e.shiftKey && /^Digit(\d)$/.exec(e.code || '');
+    const key = digit ? digit[1] : e.key.toLowerCase();
+    return [...TOOLS, MODE, ...(extended ? COMPONENTS : [])].find((t) => t.key === key);
+  };
+
   const onKey = (e) => {
     if (!e.isTrusted) return;
     const panel = findDrawing();
     if (!panel) return;
     const { doc } = panel;
-    if (e.key === 'Escape') { typingUntil = 0; erasing = false; pending = null; refresh(); return; }
-    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
-    const tool = e.key.length === 1 && [...TOOLS, MODE, ...(extended ? COMPONENTS : [])]
-      .find((t) => t.key === e.key.toLowerCase());
     if (busy) { // never mix real keystrokes into a label being typed
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (tool && !e.repeat) start(doc, tool);
+      if (e.key === 'Escape') queue = [];
+      else if (!e.repeat && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const next = toolFor(e);
+        if (next) start(doc, next);
+      }
       return;
     }
+    if (e.key === 'Escape') { typingUntil = 0; erasing = false; pending = null; refresh(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
+    const tool = toolFor(e);
     if (all(doc, '.goog-menu').length) return;
 
     const now = Date.now();
@@ -259,27 +297,49 @@
     if (!e.isTrusted) return null;
     const doc = findDrawing()?.doc;
     if (!doc || e.target.ownerDocument !== doc) return null;
-    return e.target.closest('[class*="goog-toolbar"], .goog-menu, [class*="docs-ruler"]') ? null : doc;
+    return e.target.closest('[data-drawing-shortcuts], [class*="goog-toolbar"], .goog-menu, [class*="docs-ruler"]') ? null : doc;
   };
   const onMouseUp = async (e) => {
-    if (!erasing) return;
+    if (!erasing || e.button !== 0) return;
     const doc = canvasOf(e);
     if (!doc) return;
     await sleep(120); // let Google select whatever was clicked
     if (erasing && hasSelection(doc)) deleteSelection(doc).catch(() => {});
   };
-  // While a component is pending, the whole click belongs to us.
+  // Picking one of Google's own tools replaces ours.
+  const NATIVE_TOOLS = ['select', 'shape', 'line', 'lineMenu', 'arrow', 'bentConnector', 'curvedConnector', 'curve',
+    'polygon', 'scribble', 'textbox', 'image'].map((id) => `#${id}Button`).join(',');
+  const onNativeTool = (e) => {
+    if (!e.isTrusted || busy || !e.target.closest?.(NATIVE_TOOLS)) return;
+    erasing = false;
+    pending = null;
+    refresh();
+  };
+  // While a component is pending or being drawn, the whole click belongs to us.
+  let owned = false;
   const onPlace = (e) => {
-    if (!pending || busy || e.button !== 0) return;
-    const doc = canvasOf(e);
-    if (!doc) return;
+    if (!e.isTrusted || e.button !== 0 || e.target.closest?.('[data-drawing-shortcuts]')) return;
+    const doc = findDrawing()?.doc;
+    if (!doc || e.target.ownerDocument !== doc) return;
+    const onCanvas = !!canvasOf(e);
+    if (e.type === 'pointerdown') owned = busy || (!!pending && onCanvas);
+    if (!owned && !busy) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.type !== 'click') return;
+    owned = false;
+    if (!onCanvas) return;
+    const at = [e.clientX, e.clientY];
+    if (busy) {
+      const last = queue[queue.length - 1];
+      if (last?.tool.component && !last.at) last.at = at;
+      return;
+    }
+    if (!pending) return;
     const component = pending;
     pending = null;
     ghost.remove();
-    work(doc, () => dropComponent(doc, component, e.clientX, e.clientY));
+    work(doc, () => dropComponent(doc, component, ...at));
   };
   const ghost = document.createElement('div');
   ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;box-sizing:border-box;display:flex;'
@@ -303,6 +363,7 @@
   const buttons = new Map();
   const makeBar = (label) => {
     const el = document.createElement('div');
+    el.dataset.drawingShortcuts = '';
     el.setAttribute('role', 'toolbar');
     el.setAttribute('aria-label', label);
     el.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;display:flex;gap:1px;padding:4px;'
@@ -354,6 +415,20 @@
   [...TOOLS, MODE].forEach((t) => addButton(bar, t));
   COMPONENTS.forEach((t) => addButton(extendedBar, t));
 
+  const toast = document.createElement('div');
+  toast.dataset.drawingShortcuts = '';
+  toast.setAttribute('role', 'status');
+  toast.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;max-width:420px;padding:8px 12px;'
+    + 'background:#1f1f1f;color:#fff;border-radius:8px;font:12px/1.4 Arial,sans-serif;pointer-events:none';
+  let toastTimer = 0;
+  const notify = (message) => {
+    toast.textContent = `Drawing Shortcuts: ${message}.`;
+    if (bar.parentNode) bar.parentNode.append(toast);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.remove(), 5000);
+    refresh();
+  };
+
   // Relative correction, so transformed ancestors do not matter.
   const moveTo = (el, x, y) => {
     const r = el.getBoundingClientRect();
@@ -373,7 +448,7 @@
     const range = document.createRange();
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!node.data.trim() || bar.contains(node)) continue;
+      if (!node.data.trim() || node.parentElement.closest('[data-drawing-shortcuts]')) continue;
       range.selectNodeContents(node);
       const r = range.getBoundingClientRect();
       if (r.width > 0 && r.bottom < bottom && r.left > start) end = Math.min(end, r.left);
@@ -407,6 +482,11 @@
     } else {
       moveTo(bar, (innerWidth - size.width) / 2, bottom - size.height - 16);
     }
+    if (toast.isConnected) {
+      const b = bar.getBoundingClientRect();
+      const t = toast.getBoundingClientRect();
+      moveTo(toast, (left + right - t.width) / 2, frame ? b.bottom + 8 : b.top - t.height - 8);
+    }
     if (extended) {
       const e = extendedBar.getBoundingClientRect();
       const y = bottom - e.height - (frame ? 12 : size.height + 24);
@@ -421,6 +501,8 @@
       bar.remove();
       extendedBar.remove();
       ghost.remove();
+      toast.remove();
+      queue = [];
       erasing = false;
       armed = null;
       pending = null;
@@ -445,6 +527,7 @@
     const view = doc.defaultView;
     if (view) {
       view.addEventListener('keydown', onKey, listen);
+      view.addEventListener('mousedown', onNativeTool, listen);
       view.addEventListener('mouseup', onMouseUp, listen);
       view.addEventListener('mousemove', onMove, listen);
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
@@ -459,6 +542,7 @@
   document.addEventListener(TAKEOVER, () => {
     clearInterval(timer);
     life.abort();
-    [bar, extendedBar, ghost].forEach((el) => el.remove());
+    clearTimeout(toastTimer);
+    [bar, extendedBar, ghost, toast].forEach((el) => el.remove());
   }, { once: true });
 })();
