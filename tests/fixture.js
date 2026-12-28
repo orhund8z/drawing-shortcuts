@@ -55,7 +55,10 @@ $('canvas').onmouseup = (e) => {
     s.style.cssText = 'left:' + from[0] + 'px;top:' + (from[1] - 74) + 'px;width:' + (e.clientX - from[0]) + 'px;height:' + (e.clientY - from[1]) + 'px';
     $('canvas').append(s); select(s);
   } else select(hit);
-  tool = 'select'; from = null; sync();
+  // Like Google: a line tool stays active after a drag, and a plain click draws a default-size line.
+  const dragged = Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 3;
+  if (!(isLine(tool) && dragged)) tool = 'select';
+  from = null; sync();
 };
 document.querySelector('.docs-texteventtarget-iframe').onload = (ev) => {
   const d = ev.target.contentDocument;

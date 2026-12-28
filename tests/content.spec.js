@@ -51,6 +51,22 @@ test('lines_whenLastStyleDiffers_thenArrowAndConnectorPointForwardAndLineIsPlain
   }
 });
 
+for (const key of ['a', 'c', 'l']) {
+  test(`line_whenDrawnWith_${key}_thenNextClickOnlyDeselects`, async ({ page }) => {
+    const d = await openDrawing(page);
+    await page.keyboard.press(key);
+    await page.waitForTimeout(200);
+    await d.drag(200, 200);
+    await page.waitForTimeout(300);
+    await expect(d.frame.locator('#selectButton')).toHaveClass(/checked/);
+    await expect(d.frame.locator('#lineEndMenuButton')).toBeVisible(); // the new line is still selected
+    await page.mouse.click(...d.at(600, 350));
+    await page.waitForTimeout(300);
+    expect(await d.shapes()).toHaveLength(1);
+    await expect(d.frame.locator('#lineEndMenuButton')).toBeHidden();
+  });
+}
+
 test('line_whenNativeLineIsPicked_thenItsStyleIsLeftAlone', async ({ page }) => {
   const d = await openDrawing(page);
   await page.keyboard.press('c');

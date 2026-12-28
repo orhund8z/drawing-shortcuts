@@ -145,9 +145,14 @@
   const styleNewLine = async (doc, end) => {
     const drawn = () => visible(doc.getElementById('lineEndMenuButton'));
     for (let i = 0; i < 25 && !drawn(); i++) await sleep(20);
-    if (!drawn()) return; // a click without a drag draws nothing
-    await setLineEnd(doc, 'lineStartMenuButton', 'docs-icon-line-start-20');
-    await setLineEnd(doc, 'lineEndMenuButton', LINE_ENDS[end]);
+    if (!drawn()) return;
+    try {
+      await setLineEnd(doc, 'lineStartMenuButton', 'docs-icon-line-start-20');
+      await setLineEnd(doc, 'lineEndMenuButton', LINE_ENDS[end]);
+    } finally {
+      // Google keeps the line tool active after a drag, so the next click would draw another line.
+      click(doc.getElementById('selectButton'));
+    }
   };
 
   const componentSize = (doc) => {
