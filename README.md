@@ -16,6 +16,8 @@ It works in **Insert > Drawing > New** inside a document, and in standalone draw
 | `C` | Connector | `X` | Show or hide system design components |
 | `?` | Help, and turn shortcuts on or off | `Esc` | Cancel |
 
+Arrow and Connector end with an arrowhead in the direction you draw. Line is always plain. You can still change the ends of any line from Google's toolbar afterwards.
+
 ### System design components
 
 Press `X` to show the components. Press a number, then click the canvas. Press the number twice to place several, and `Esc` to stop.

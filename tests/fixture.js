@@ -6,14 +6,22 @@ body{margin:0;font:12px Arial}.goog-toolbar{height:50px;display:flex;gap:4px}.go
 .goog-palette-cell,.docs-material-colorpalette-cell{width:12px;height:6px}.shape{position:absolute;border:1px solid}
 .docs-texteventtarget-iframe{position:absolute;width:1px;height:1px;border:0}[hidden]{display:none!important}</style>
 <div class="goog-toolbar"><div id="selectButton">S</div><div id="shapeButton">Sh</div><div id="lineMenuButton">L</div>
-<div id="textboxButton">T</div><div id="fillColorMenuButton" hidden>F</div><div id="lineColorMenuButton" hidden>C</div></div>
+<div id="textboxButton">T</div><div id="fillColorMenuButton" hidden>F</div><div id="lineColorMenuButton" hidden>C</div>
+<div id="lineStartMenuButton" hidden></div><div id="lineEndMenuButton" hidden></div></div>
 <div class="docs-horizontal-ruler"><div class="docs-ruler-face" style="height:9px">r</div><div class="docs-ruler-indent-start" style="width:5px;height:5px" hidden></div></div>
 <div id="canvas"></div><iframe class="docs-texteventtarget-iframe" srcdoc="<body contenteditable=true></body>"></iframe>
 <script>
 const $ = (id) => document.getElementById(id);
 const labels = LABELS;
 let tool = 'select', selected = null, editing = false, from = null, menu = null;
+const ends = { start: 'docs-icon-line-start-20', end: 'docs-icon-line-end-20' }; // remembered, like Google does
+window.ends = ends;
+const isLine = (k) => ['line', 'arrow', 'elbow-connector'].includes(k);
 const sync = () => {
+  for (const [id, k] of [['lineStartMenuButton', 'start'], ['lineEndMenuButton', 'end']]) {
+    $(id).hidden = !selected || !isLine(selected.dataset.kind);
+    $(id).innerHTML = '<div class="' + (selected?.dataset[k] || ends[k]) + '">e</div>';
+  }
   $('selectButton').classList.toggle('goog-toolbar-button-checked', tool === 'select');
   $('fillColorMenuButton').hidden = $('lineColorMenuButton').hidden = !selected;
   document.querySelector('.docs-ruler-indent-start').hidden = !editing;
@@ -30,6 +38,12 @@ $('shapeButton').onclick = () => open('goog-menu', [0, 1, 2, 3].map((i) => div('
     c.setAttribute('aria-label', labels[n] || 'shape' + n); return c; })))));
 $('lineMenuButton').onclick = () => open('goog-menu', ['line', 'arrow', 'elbow-connector', 'scribble'].map((n) => {
   const i = div('goog-menuitem', () => { close(); tool = n; sync(); }); i.innerHTML = '<div class="sketchy-icon-' + n + '">' + n + '</div>'; return i; }));
+for (const [id, k] of [['lineStartMenuButton', 'start'], ['lineEndMenuButton', 'end']]) {
+  $(id).onclick = () => open('goog-menu', ['', 'arrow-notch-', 'arrow-filled-'].map((n) => {
+    const icon = 'docs-icon-line-' + k + '-' + n + '20';
+    const i = div('goog-menuitem', () => { close(); ends[k] = selected.dataset[k] = icon; sync(); });
+    i.innerHTML = '<div class="' + icon + '">e</div>'; return i; }));
+}
 $('fillColorMenuButton').onclick = () => { if (menu) return close(); open('pal', ['rgb(207, 226, 243)', 'rgb(217, 210, 233)', 'rgb(243, 243, 243)'].map((c) => {
   const d = div('docs-material-colorpalette-cell', () => { selected.style.backgroundColor = c; close(); }); d.style.backgroundColor = c; return d; })); };
 $('canvas').onmousedown = (e) => { if (e.button === 0) from = [e.clientX, e.clientY]; };
@@ -37,7 +51,7 @@ $('canvas').onmouseup = (e) => {
   if (e.button !== 0 || !from) return;
   const hit = e.target.closest('.shape');
   if (tool !== 'select' && !window.brokenDrag) {
-    const s = div('shape'); s.dataset.kind = tool;
+    const s = div('shape'); s.dataset.kind = tool; if (isLine(tool)) Object.assign(s.dataset, ends);
     s.style.cssText = 'left:' + from[0] + 'px;top:' + (from[1] - 74) + 'px;width:' + (e.clientX - from[0]) + 'px;height:' + (e.clientY - from[1]) + 'px';
     $('canvas').append(s); select(s);
   } else select(hit);
@@ -75,12 +89,12 @@ exports.openDrawing = async (page, { lang = 'en', labels = LABELS } = {}) => {
   await page.addScriptTag({ path: require('path').join(__dirname, '..', 'content.js') });
   await page.waitForSelector('[aria-label="Drawing shortcuts"]');
   await page.waitForTimeout(350); // listeners reach nested frames on the next tick
-  await frame.locator('#canvas').click({ position: { x: 5, y: 500 } });
+  await frame.locator('#canvas').click({ position: { x: 5, y: 380 } });
   const box = await page.locator('#drawing').boundingBox();
   return {
     frame,
     shapes: () => frame.locator('.shape').evaluateAll((all) => all.map((s) => ({
-      kind: s.dataset.kind, text: s.textContent, fill: s.style.backgroundColor,
+      kind: s.dataset.kind, start: s.dataset.start, end: s.dataset.end, text: s.textContent, fill: s.style.backgroundColor,
     }))),
     at: (x, y) => [box.x + x, box.y + y],
     drag: async (x, y) => {

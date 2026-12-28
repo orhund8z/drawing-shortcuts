@@ -36,6 +36,44 @@ test('connectorKey_whenPressed_thenElbowConnectorIsPicked', async ({ page }) => 
   expect(await d.shapes()).toMatchObject([{ kind: 'elbow-connector' }]);
 });
 
+test('lines_whenLastStyleDiffers_thenArrowAndConnectorPointForwardAndLineIsPlain', async ({ page }) => {
+  const d = await openDrawing(page);
+  await d.frame.evaluate(() => { window.ends.start = 'docs-icon-line-start-arrow-notch-20'; });
+  const filled = 'docs-icon-line-end-arrow-filled-20';
+  const plain = 'docs-icon-line-end-20';
+  const expected = [];
+  for (const [key, end] of [['c', filled], ['l', plain], ['a', filled]]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(200);
+    await d.drag(200 + 150 * expected.length, 200);
+    expected.push({ start: 'docs-icon-line-start-20', end });
+    await expect.poll(d.shapes).toMatchObject(expected);
+  }
+});
+
+test('line_whenNativeLineIsPicked_thenItsStyleIsLeftAlone', async ({ page }) => {
+  const d = await openDrawing(page);
+  await page.keyboard.press('c');
+  await page.waitForTimeout(200);
+  await d.frame.click('#lineMenuButton');
+  await d.frame.click('.sketchy-icon-line');
+  await d.drag(200, 200);
+  await page.waitForTimeout(700);
+  expect(await d.shapes()).toMatchObject([{ kind: 'line', end: 'docs-icon-line-end-20' }]);
+});
+
+test('help_whenOpenInSmallWindow_thenFitsOnScreen', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await openDrawing(page);
+  await button(page, 'Help and settings (?)').click();
+  const help = page.getByRole('region', { name: 'Drawing Shortcuts help' });
+  await expect(help).toContainText('Connector');
+  const box = await help.boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(640);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+
 test('eraser_whenNativeToolIsPicked_thenNewShapeSurvives', async ({ page }) => {
   const d = await openDrawing(page);
   await page.keyboard.press('e');
@@ -106,7 +144,7 @@ test('component_whenDragFails_thenOldSelectionIsUntouchedAndErrorIsShown', async
   await page.keyboard.press('6');
   await page.mouse.click(...d.at(600, 300));
   await expect(page.getByRole('status')).toContainText('new shape not found');
-  expect(await d.shapes()).toEqual([{ kind: 'Text box', text: '', fill: '' }]);
+  expect(await d.shapes()).toMatchObject([{ kind: 'Text box', text: '', fill: '' }]);
 });
 
 test('shape_whenLabelIsMissingInEnglish_thenShowsErrorAndClosesMenu', async ({ page }) => {

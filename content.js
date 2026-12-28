@@ -7,6 +7,7 @@
   // EDIT HERE. One entry per tool, in toolbar order.
   //   button: id of a Google toolbar button
   //   line:   line | arrow | elbow-connector | curved-connector | curve | polygon | scribble
+  //   end:    line end to apply after drawing: arrow | plain
   //   shape:  [label, position in the Shapes menu] (position is used if the UI is not English)
   //   icon:   SVG path on a 24x24 grid
   const TOOLS = [
@@ -14,9 +15,9 @@
     { key: 'r', name: 'Rectangle', shape: ['Rectangle', 0], icon: 'M5 5h14v14H5z' },
     { key: 'd', name: 'Diamond', shape: ['Diamond', 17], icon: 'M12 3l9 9-9 9-9-9z' },
     { key: 'o', name: 'Oval', shape: ['Oval', 12], icon: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z' },
-    { key: 'a', name: 'Arrow', line: 'arrow', icon: 'M4 12h16M15 7l5 5-5 5' },
-    { key: 'c', name: 'Connector', line: 'elbow-connector', icon: 'M4 6h8v12h8M16 14l4 4-4 4' },
-    { key: 'l', name: 'Line', line: 'line', icon: 'M4 12h16' },
+    { key: 'a', name: 'Arrow', line: 'arrow', end: 'arrow', icon: 'M4 12h16M15 7l5 5-5 5' },
+    { key: 'c', name: 'Connector', line: 'elbow-connector', end: 'arrow', icon: 'M4 6h8v12h8M16 14l4 4-4 4' },
+    { key: 'l', name: 'Line', line: 'line', end: 'plain', icon: 'M4 12h16' },
     { key: 'p', name: 'Scribble', line: 'scribble', icon: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4' },
     { key: 't', name: 'Text box', button: 'textboxButton', icon: 'M5 7V5h14v2M12 5v14M9 19h6' },
     { key: 'n', name: 'Note', shape: ['Folded Corner', 40], icon: 'M5 5h14v9l-5 5H5zM14 19v-5h5M8 9h8M8 12h5' },
@@ -132,6 +133,23 @@
     }, label));
   };
 
+  // Google reuses the ends of the last line it styled, so set both explicitly.
+  const LINE_ENDS = { arrow: 'docs-icon-line-end-arrow-filled-20', plain: 'docs-icon-line-end-20' };
+  const setLineEnd = async (doc, buttonId, icon) => {
+    const button = doc.getElementById(buttonId);
+    if (button.querySelector(`.${icon}`)) return; // the button shows the current style
+    click(button);
+    const item = await waitFor(() => all(doc, `.goog-menuitem .${icon}`)[0], 'line end style');
+    click(item.closest('.goog-menuitem'));
+  };
+  const styleNewLine = async (doc, end) => {
+    const drawn = () => visible(doc.getElementById('lineEndMenuButton'));
+    for (let i = 0; i < 25 && !drawn(); i++) await sleep(20);
+    if (!drawn()) return; // a click without a drag draws nothing
+    await setLineEnd(doc, 'lineStartMenuButton', 'docs-icon-line-start-20');
+    await setLineEnd(doc, 'lineEndMenuButton', LINE_ENDS[end]);
+  };
+
   const componentSize = (doc) => {
     const canvas = all(doc, 'svg[viewBox]').find((v) => v.getBoundingClientRect().width > 300);
     // The page group inside the canvas is scaled by the zoom level.
@@ -211,6 +229,7 @@
     if (tool.button) {
       click(doc.getElementById(tool.button));
     } else if (tool.line) {
+      if (tool.end) await clearSelection(doc); // so that the next selected line is the new one
       const find = () => all(doc, `.goog-menuitem .sketchy-icon-${tool.line}`)[0];
       if (!find()) click(doc.getElementById('lineMenuButton'));
       click((await waitFor(find, tool.name)).closest('.goog-menuitem'));
@@ -317,9 +336,15 @@
     return e.target.closest('[data-drawing-shortcuts], [class*="goog-toolbar"], .goog-menu, [class*="docs-ruler"]') ? null : doc;
   };
   const onMouseUp = async (e) => {
-    if (!erasing || e.button !== 0) return;
+    if (e.button !== 0 || busy) return;
+    const line = TOOLS.find((t) => t.key === armed && t.end);
+    if (!erasing && !line) return;
     const doc = canvasOf(e);
     if (!doc) return;
+    if (line) { // start after Google has handled this event
+      setTimeout(() => { if (!busy) work(doc, () => styleNewLine(doc, line.end)); }, 0);
+      return;
+    }
     await sleep(120); // let Google select whatever was clicked
     if (erasing && hasSelection(doc)) deleteSelection(doc).catch(() => {});
   };
@@ -329,6 +354,7 @@
   const onNativeTool = (e) => {
     if (!e.isTrusted || busy || !e.target.closest?.(NATIVE_TOOLS)) return;
     erasing = false;
+    armed = null;
     pending = null;
     sticky = false;
     refresh();
@@ -438,22 +464,37 @@
   help.dataset.drawingShortcuts = '';
   help.setAttribute('role', 'region');
   help.setAttribute('aria-label', 'Drawing Shortcuts help');
-  help.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;width:330px;padding:12px 16px;box-sizing:border-box;'
-    + 'background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.2);'
-    + 'font:12px/1.5 Arial,sans-serif';
-  const helpLines = document.createElement('div');
-  helpLines.style.cssText = 'white-space:pre-line;margin-bottom:10px';
-  helpLines.textContent = [
-    TOOLS.map((t) => `${t.key.toUpperCase()}  ${t.name}`).join('\n'),
-    'X  Show or hide system design components',
-    '1-0  Pick a component, then click the canvas. Press the key twice to place several.',
-    'Esc  Cancel',
-    'With a shape selected, start with a capital letter to type into it.',
-  ].join('\n');
+  help.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;width:440px;max-width:calc(100vw - 16px);'
+    + 'padding:20px 24px;box-sizing:border-box;background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:14px;'
+    + 'box-shadow:0 8px 28px rgba(0,0,0,.18);font:14px/1.45 "Google Sans",Roboto,Arial,sans-serif;user-select:none';
+  const node = (tag, css, ...children) => {
+    const el = document.createElement(tag);
+    el.style.cssText = css;
+    el.append(...children);
+    return el;
+  };
+  const keycap = (key) => node('kbd', 'display:inline-block;box-sizing:border-box;min-width:26px;padding:3px 7px;text-align:center;'
+    + 'background:#f1f0ff;color:#4b47b8;border:1px solid #d5d3f7;border-bottom-width:2px;border-radius:6px;'
+    + 'font:600 12px/16px Roboto,Arial,sans-serif', key);
+  const heading = (text) => node('div', 'margin:16px 0 8px;color:#5f6368;font-size:12px;font-weight:600', text);
+  const row = (key, ...text) => node('div', 'display:grid;grid-template-columns:44px 1fr;align-items:center;min-height:30px',
+    node('span', '', keycap(key)), node('span', '', ...text));
+  const helpTools = node('div', 'display:grid;grid-template-columns:1fr 1fr;grid-auto-flow:column;column-gap:20px;'
+    + `grid-template-rows:repeat(${Math.ceil(TOOLS.length / 2)},auto)`, ...TOOLS.map((t) => row(t.key.toUpperCase(), t.name)));
+  const helpBody = node('div', '',
+    node('div', 'font-size:18px;font-weight:600', 'Drawing Shortcuts'),
+    heading('Tools'), helpTools,
+    heading('System design components'),
+    row('X', 'Show or hide the components'),
+    row('1-0', 'Pick one, then click the canvas'),
+    row('Esc', 'Cancel the current tool'),
+    node('div', 'margin:14px 0 16px;padding:10px 12px;background:#f8f9fa;border-radius:8px;color:#444746;font-size:13px',
+      'Press a number twice to place several of the same component. '
+      + 'To type into a selected shape, start with a capital letter.'));
   const power = document.createElement('button');
   power.type = 'button';
-  power.style.cssText = 'padding:6px 10px;border:1px solid #dadce0;border-radius:6px;background:#fff;color:#1f1f1f;'
-    + 'font:12px Arial,sans-serif;cursor:pointer';
+  power.style.cssText = 'padding:8px 14px;border:1px solid #c4c7c5;border-radius:8px;background:#fff;color:#4b47b8;'
+    + 'font:600 13px Roboto,Arial,sans-serif;cursor:pointer';
   for (const type of ['pointerdown', 'mousedown', 'mouseup']) {
     help.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
   }
@@ -467,7 +508,7 @@
     helpOpen = false;
     refresh();
   });
-  help.append(helpLines, power);
+  help.append(helpBody, power);
 
   const toast = document.createElement('div');
   toast.dataset.drawingShortcuts = '';
@@ -522,6 +563,7 @@
     const showExtended = extended && enabled;
     if (!helpOpen) help.remove();
     else if (help.parentNode !== host) host.append(help);
+    helpBody.style.display = enabled ? '' : 'none';
     power.textContent = enabled ? 'Turn shortcuts off' : 'Turn shortcuts on';
     if (!showExtended) extendedBar.remove();
     else if (extendedBar.parentNode !== host) host.append(extendedBar);
@@ -548,7 +590,8 @@
     if (help.isConnected) {
       const b = bar.getBoundingClientRect();
       const h = help.getBoundingClientRect();
-      moveTo(help, (left + right - h.width) / 2, frame ? b.bottom + 8 : b.top - h.height - 8);
+      const y = frame ? b.bottom + 8 : b.top - h.height - 8;
+      moveTo(help, (left + right - h.width) / 2, Math.max(8, Math.min(y, innerHeight - h.height - 8)));
     }
     if (showExtended) {
       const e = extendedBar.getBoundingClientRect();
