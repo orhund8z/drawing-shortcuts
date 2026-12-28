@@ -192,12 +192,29 @@ test('help_whenShortcutsAreTurnedOff_thenKeysReachGoogleUntilTurnedOn', async ({
   const d = await openDrawing(page);
   await button(page, 'Help and settings (?)').click();
   await page.getByRole('button', { name: 'Turn shortcuts off' }).click();
-  await expect(button(page, 'Rectangle (R)')).toBeHidden();
+  await expect(bar(page)).toHaveCount(0);
   await page.keyboard.press('r');
   await page.waitForTimeout(200);
   await d.drag(200, 200);
   expect(await d.shapes()).toHaveLength(0);
-  await button(page, 'Help and settings (?)').click();
-  await page.getByRole('button', { name: 'Turn shortcuts on' }).click();
+  if (process.env.SHOT_OFF) await page.screenshot({ path: process.env.SHOT_OFF, clip: { x: 0, y: 0, width: 1400, height: 140 } });
+  await page.getByRole('switch', { name: 'Drawing Shortcuts' }).click();
   await expect(button(page, 'Rectangle (R)')).toBeVisible();
+  await expect(page.getByRole('switch')).toHaveCount(0);
 });
+
+for (const width of [1400, 760, 420]) {
+  test(`offSwitch_whenWindowIs${width}Wide_thenSitsOnTheRightWithoutOverlap`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openDrawing(page);
+    await button(page, 'Help and settings (?)').click();
+    await page.getByRole('button', { name: 'Turn shortcuts off' }).click();
+    await page.evaluate(() => { document.getElementById('saved').textContent = 'Auto-saved at 10:07:31 PM'; });
+    await page.waitForTimeout(400);
+    const box = await page.getByRole('switch').boundingBox();
+    const saved = await page.locator('#saved').boundingBox();
+    const edge = box.x + box.width; // right beside the autosave text, or at the right edge below the header
+    expect(Math.min(Math.abs(saved.x - edge), Math.abs(width - edge))).toBeLessThan(60);
+    expect(box.x + box.width <= saved.x || box.y >= saved.y + saved.height).toBe(true);
+  });
+}

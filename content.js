@@ -440,7 +440,7 @@
     path.setAttribute('d', tool.icon);
     svg.append(path);
     const key = document.createElement('span');
-    key.textContent = tool.key.toUpperCase();
+    key.textContent = tool.help ? '' : tool.key.toUpperCase(); // the help icon already is a "?"
     key.style.cssText = `position:absolute;right:${tool.component ? 5 : 2}px;${tool.component ? 'top:4px' : 'bottom:3px'};`
       + 'color:#5f6368;pointer-events:none';
     b.append(svg, key);
@@ -504,16 +504,36 @@
   for (const type of ['pointerdown', 'mousedown', 'mouseup']) {
     help.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
   }
-  power.addEventListener('click', (e) => {
-    e.stopPropagation();
-    enabled = !enabled;
-    store('enabled', enabled);
+  power.textContent = 'Turn shortcuts off';
+  const setEnabled = (on) => {
+    enabled = on;
+    store('enabled', on);
     erasing = false;
     pending = null;
     sticky = false;
     helpOpen = false;
+    toast.remove();
     refresh();
-  });
+  };
+  power.addEventListener('click', (e) => { e.stopPropagation(); setEnabled(false); });
+
+  // Shown instead of the bar while the shortcuts are off.
+  const offSwitch = node('div', 'position:fixed;left:0;top:0;z-index:2147483647;display:flex;align-items:center;gap:8px;'
+    + 'padding:6px 10px;border-radius:8px;color:#5f6368;font:13px/20px "Google Sans",Roboto,Arial,sans-serif;'
+    + 'white-space:nowrap;cursor:pointer;user-select:none',
+  'Drawing Shortcuts',
+  node('span', 'display:inline-block;box-sizing:border-box;width:30px;height:18px;padding:3px;border-radius:9px;background:#bdc1c6',
+    node('span', 'display:block;width:12px;height:12px;border-radius:50%;background:#fff')));
+  offSwitch.dataset.drawingShortcuts = '';
+  offSwitch.title = 'Turn shortcuts on';
+  offSwitch.setAttribute('role', 'switch');
+  offSwitch.setAttribute('aria-checked', 'false');
+  for (const type of ['pointerdown', 'mousedown', 'mouseup']) {
+    offSwitch.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
+  }
+  offSwitch.addEventListener('mouseenter', () => { offSwitch.style.background = '#f1f3f4'; });
+  offSwitch.addEventListener('mouseleave', () => { offSwitch.style.background = 'transparent'; });
+  offSwitch.addEventListener('click', (e) => { e.stopPropagation(); setEnabled(true); });
   const version = globalThis.chrome?.runtime?.getManifest?.().version;
   const report = node('a', 'color:#4b47b8;text-decoration:none', 'Report a problem');
   report.href = 'https://github.com/orhund8z/drawing-shortcuts/issues';
@@ -572,20 +592,31 @@
 
   const place = ({ doc, frame }) => {
     const host = frame?.closest('dialog, [role="dialog"]') || document.body;
-    if (bar.parentNode !== host) host.append(bar);
-    const showExtended = extended && enabled;
-    if (!helpOpen) help.remove();
-    else if (help.parentNode !== host) host.append(help);
-    helpBody.style.display = enabled ? '' : 'none';
-    power.textContent = enabled ? 'Turn shortcuts off' : 'Turn shortcuts on';
-    if (!showExtended) extendedBar.remove();
-    else if (extendedBar.parentNode !== host) host.append(extendedBar);
-
-    const size = bar.getBoundingClientRect();
     const f = frame ? frame.getBoundingClientRect() : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
     const left = Math.max(f.left, 0);
     const right = Math.min(f.right, innerWidth);
     const bottom = Math.min(f.bottom, innerHeight);
+    if (!enabled) {
+      [bar, extendedBar, help].forEach((el) => el.remove());
+      if (offSwitch.parentNode !== host) host.append(offSwitch);
+      const o = offSwitch.getBoundingClientRect();
+      if (!frame) { moveTo(offSwitch, right - o.width - 24, bottom - o.height - 16); return; }
+      // Next to "Auto-saved at ..." / "Save and close", or above the canvas if there is no room.
+      const { start, end } = headerSpace(host, f.top, left, right);
+      const x = end - o.width - 12;
+      const barMiddle = f.top - 46; // same line as the bar and Google's header text
+      if (x >= start + 8) moveTo(offSwitch, x, Math.max(barMiddle - o.height / 2, 4));
+      else moveTo(offSwitch, right - o.width - 24, f.top + canvasTop(doc) + 8);
+      return;
+    }
+    offSwitch.remove();
+    if (bar.parentNode !== host) host.append(bar);
+    if (!helpOpen) help.remove();
+    else if (help.parentNode !== host) host.append(help);
+    if (!extended) extendedBar.remove();
+    else if (extendedBar.parentNode !== host) host.append(extendedBar);
+
+    const size = bar.getBoundingClientRect();
     if (frame) { // always centred: in the dialog header, or above the canvas if the header is too narrow
       const { start, end } = headerSpace(host, f.top, left, right);
       const x = (left + right - size.width) / 2;
@@ -606,7 +637,7 @@
       const y = frame ? b.bottom + 8 : b.top - h.height - 8;
       moveTo(help, (left + right - h.width) / 2, Math.max(8, Math.min(y, innerHeight - h.height - 8)));
     }
-    if (showExtended) {
+    if (extended) {
       const e = extendedBar.getBoundingClientRect();
       const y = bottom - e.height - (frame ? 12 : size.height + 24);
       moveTo(extendedBar, Math.max(left + 4, (left + right - e.width) / 2), y);
@@ -622,6 +653,7 @@
       ghost.remove();
       toast.remove();
       help.remove();
+      offSwitch.remove();
       helpOpen = false;
       sticky = false;
       queue = [];
@@ -631,7 +663,6 @@
       return;
     }
     if (!pending) ghost.remove();
-    for (const [key, b] of buttons) b.style.display = enabled || key === HELP.key ? '' : 'none';
     place(panel);
     const checked = (id) => panel.doc.getElementById(id)?.classList.contains('goog-toolbar-button-checked');
     if (!busy && checked('selectButton')) armed = null;
@@ -667,6 +698,6 @@
     clearInterval(timer);
     life.abort();
     clearTimeout(toastTimer);
-    [bar, extendedBar, ghost, toast, help].forEach((el) => el.remove());
+    [bar, extendedBar, ghost, toast, help, offSwitch].forEach((el) => el.remove());
   }, { once: true });
 })();
