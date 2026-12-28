@@ -2,6 +2,8 @@
 
 Single-key shortcuts and ready-made system design shapes for the drawing window in Google Docs™.
 
+![A system design diagram drawn with the shortcuts](docs/store/screenshot-1-system-design.png)
+
 It works in **Insert > Drawing > New** inside a document, and in standalone drawings at `docs.google.com/drawings`.
 
 ## Shortcuts
