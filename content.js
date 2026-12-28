@@ -381,7 +381,13 @@
     return { start, end };
   };
 
-  const place = ({ frame }) => {
+  const AUTOSAVE_SPACE = 324; // room for "Auto-saved at ..." and "Save and close"
+  const canvasTop = (doc) => { // below Google's toolbar and ruler
+    const ruler = all(doc, '.docs-horizontal-ruler')[0];
+    return ruler ? ruler.getBoundingClientRect().bottom : 74;
+  };
+
+  const place = ({ doc, frame }) => {
     const host = frame?.closest('dialog, [role="dialog"]') || document.body;
     if (bar.parentNode !== host) host.append(bar);
     if (!extended) extendedBar.remove();
@@ -392,11 +398,12 @@
     const left = Math.max(f.left, 0);
     const right = Math.min(f.right, innerWidth);
     const bottom = Math.min(f.bottom, innerHeight);
-    if (frame) { // centred in the dialog header, between the title and "Auto-saved at ..."
-      const y = Math.max(f.top - size.height - 24, 4);
+    if (frame) { // always centred: in the dialog header, or above the canvas if the header is too narrow
       const { start, end } = headerSpace(host, f.top, left, right);
-      const centred = (left + right - size.width) / 2;
-      moveTo(bar, Math.max(start + 8, Math.min(centred, end - size.width - 8)), y);
+      const x = (left + right - size.width) / 2;
+      // Reserve the autosave space up front, so the bar does not jump when the text appears.
+      const fits = x >= start + 8 && x + size.width <= Math.min(end, right - AUTOSAVE_SPACE) - 8;
+      moveTo(bar, x, fits ? Math.max(f.top - size.height - 24, 4) : f.top + canvasTop(doc) + 8);
     } else {
       moveTo(bar, (innerWidth - size.width) / 2, bottom - size.height - 16);
     }
