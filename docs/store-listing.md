@@ -24,9 +24,13 @@ Google Docs and Google Drawings are trademarks of Google LLC. Use of these trade
 
 **Single purpose:** Adds keyboard shortcuts and ready-made shapes to the Google Docs drawing window.
 
-**Host access justification:** The content script runs on docs.google.com/document and docs.google.com/drawings because the drawing window opens there. It reads the page only to find the drawing toolbar and canvas.
+**Host access justification:** The content script runs only on docs.google.com/document and docs.google.com/drawings, because the Google drawing window opens there. It needs access to these pages to find the drawing toolbar and canvas, respond to shortcut keys while the drawing window is open, select the matching drawing tool, and place shapes. All of this happens locally. No page content, key presses or other user data is saved or transmitted, and the extension makes no network requests.
 
 **Data use:** No user data is collected or transmitted.
+
+**Privacy policy:** https://github.com/orhund8z/drawing-shortcuts/blob/main/PRIVACY.md
+
+**Category:** Workflow & Planning
 
 **Support:** https://github.com/orhund8z/drawing-shortcuts/issues
 

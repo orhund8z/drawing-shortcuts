@@ -44,7 +44,7 @@ Shortcuts pause while you type in a shape. If a shape is selected but you are no
 
 ## Privacy
 
-The extension requests no special permissions, makes no network requests and collects no data. It runs only on Google Docs and Google Drawings pages. Two settings (components shown, shortcuts on or off) are kept in the browser's local storage.
+The extension requests no special permissions, makes no network requests and collects no data. It runs only on Google Docs and Google Drawings pages. Two settings (components shown, shortcuts on or off) are kept in the browser's local storage. See the [privacy policy](PRIVACY.md).
 
 ## Development
 
