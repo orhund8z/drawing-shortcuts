@@ -15,6 +15,7 @@
     { key: 'd', name: 'Diamond', shape: ['Diamond', 17], icon: 'M12 3l9 9-9 9-9-9z' },
     { key: 'o', name: 'Oval', shape: ['Oval', 12], icon: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z' },
     { key: 'a', name: 'Arrow', line: 'arrow', icon: 'M4 12h16M15 7l5 5-5 5' },
+    { key: 'c', name: 'Connector', line: 'elbow-connector', icon: 'M4 6h8v12h8M16 14l4 4-4 4' },
     { key: 'l', name: 'Line', line: 'line', icon: 'M4 12h16' },
     { key: 'p', name: 'Scribble', line: 'scribble', icon: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4' },
     { key: 't', name: 'Text box', button: 'textboxButton', icon: 'M5 7V5h14v2M12 5v14M9 19h6' },
@@ -38,6 +39,8 @@
   ].map((c) => ({ ...c, component: true }));
   const COMPONENT_SIZE = [176, 94]; // pixels at 100% zoom
   const MODE = { key: 'x', name: 'System design components', mode: true, icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM17 14v6M14 17h6' };
+
+  const HELP = { key: '?', name: 'Help and settings', help: true, icon: 'M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 17.5v.1' };
 
   const visible = (el) => !!el && el.getBoundingClientRect().width > 0;
   const all = (doc, sel) => [...doc.querySelectorAll(sel)].filter(visible);
@@ -187,10 +190,15 @@
   let busy = false;
   let pending = null; // component waiting for a click on the canvas
   let queue = []; // { tool, at } entries added while a component was being drawn
-  let extended = false;
-  try { extended = localStorage.getItem('drawing-shortcuts-extended') === '1'; } catch { /* default */ }
+  let sticky = false; // keep placing the same component until Escape
+  let helpOpen = false;
+  const load = (name) => { try { return localStorage.getItem(`drawing-shortcuts-${name}`); } catch { return null; } };
+  const store = (name, on) => { try { localStorage.setItem(`drawing-shortcuts-${name}`, on ? '1' : '0'); } catch { /* not saved */ } };
+  let extended = load('extended') === '1';
+  let enabled = load('enabled') !== '0';
 
   const run = async (doc, tool) => {
+    sticky = !!tool.component && pending === tool && !sticky; // same key twice: keep placing
     erasing = false;
     armed = null;
     pending = null;
@@ -234,10 +242,13 @@
     queue.push({ tool, at: null });
   };
   const start = (doc, tool) => {
-    if (tool.mode) {
+    if (tool.help) {
+      helpOpen = !helpOpen;
+      refresh();
+    } else if (tool.mode) {
       extended = !extended;
-      if (!extended) pending = null;
-      try { localStorage.setItem('drawing-shortcuts-extended', extended ? '1' : '0'); } catch { /* not saved */ }
+      if (!extended) { pending = null; sticky = false; }
+      store('extended', extended);
       refresh();
     } else if (busy) {
       enqueue(tool);
@@ -261,17 +272,18 @@
     const panel = findDrawing();
     if (!panel) return;
     const { doc } = panel;
+    if (!enabled && !busy) return;
     if (busy) { // never mix real keystrokes into a label being typed
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.key === 'Escape') queue = [];
+      if (e.key === 'Escape') { queue = []; pending = null; sticky = false; }
       else if (!e.repeat && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const next = toolFor(e);
         if (next) start(doc, next);
       }
       return;
     }
-    if (e.key === 'Escape') { typingUntil = 0; erasing = false; pending = null; refresh(); return; }
+    if (e.key === 'Escape') { typingUntil = 0; erasing = false; pending = null; sticky = false; helpOpen = false; refresh(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
     const tool = toolFor(e);
@@ -284,6 +296,12 @@
 
     // With a shape selected, a capital letter starts typing into it ("Redis", "DNS").
     const capital = e.key.length === 1 && e.key !== e.key.toLowerCase();
+    if (e.key === '?' && !selected) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) start(doc, HELP);
+      return;
+    }
     if (!tool || e.shiftKey || (selected && capital)) {
       if (selected && (e.key.length === 1 || e.key === 'Enter')) typingUntil = now + 1000;
       return;
@@ -313,6 +331,7 @@
     if (!e.isTrusted || busy || !e.target.closest?.(NATIVE_TOOLS)) return;
     erasing = false;
     pending = null;
+    sticky = false;
     refresh();
   };
   // While a component is pending or being drawn, the whole click belongs to us.
@@ -333,11 +352,12 @@
     if (busy) {
       const last = queue[queue.length - 1];
       if (last?.tool.component && !last.at) last.at = at;
+      else if (sticky && pending) queue.push({ tool: pending, at });
       return;
     }
     if (!pending) return;
     const component = pending;
-    pending = null;
+    if (!sticky) pending = null;
     ghost.remove();
     work(doc, () => dropComponent(doc, component, ...at));
   };
@@ -412,8 +432,43 @@
     buttons.set(tool.key, b);
     parent.append(b);
   };
-  [...TOOLS, MODE].forEach((t) => addButton(bar, t));
+  [...TOOLS, MODE, HELP].forEach((t) => addButton(bar, t));
   COMPONENTS.forEach((t) => addButton(extendedBar, t));
+
+  const help = document.createElement('div');
+  help.dataset.drawingShortcuts = '';
+  help.setAttribute('role', 'region');
+  help.setAttribute('aria-label', 'Drawing Shortcuts help');
+  help.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;width:330px;padding:12px 16px;box-sizing:border-box;'
+    + 'background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.2);'
+    + 'font:12px/1.5 Arial,sans-serif';
+  const helpLines = document.createElement('div');
+  helpLines.style.cssText = 'white-space:pre-line;margin-bottom:10px';
+  helpLines.textContent = [
+    TOOLS.map((t) => `${t.key.toUpperCase()}  ${t.name}`).join('\n'),
+    'X  Show or hide system design components',
+    '1-0  Pick a component, then click the canvas. Press the key twice to place several.',
+    'Esc  Cancel',
+    'With a shape selected, start with a capital letter to type into it.',
+  ].join('\n');
+  const power = document.createElement('button');
+  power.type = 'button';
+  power.style.cssText = 'padding:6px 10px;border:1px solid #dadce0;border-radius:6px;background:#fff;color:#1f1f1f;'
+    + 'font:12px Arial,sans-serif;cursor:pointer';
+  for (const type of ['pointerdown', 'mousedown', 'mouseup']) {
+    help.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
+  }
+  power.addEventListener('click', (e) => {
+    e.stopPropagation();
+    enabled = !enabled;
+    store('enabled', enabled);
+    erasing = false;
+    pending = null;
+    sticky = false;
+    helpOpen = false;
+    refresh();
+  });
+  help.append(helpLines, power);
 
   const toast = document.createElement('div');
   toast.dataset.drawingShortcuts = '';
@@ -465,7 +520,11 @@
   const place = ({ doc, frame }) => {
     const host = frame?.closest('dialog, [role="dialog"]') || document.body;
     if (bar.parentNode !== host) host.append(bar);
-    if (!extended) extendedBar.remove();
+    const showExtended = extended && enabled;
+    if (!helpOpen) help.remove();
+    else if (help.parentNode !== host) host.append(help);
+    power.textContent = enabled ? 'Turn shortcuts off' : 'Turn shortcuts on';
+    if (!showExtended) extendedBar.remove();
     else if (extendedBar.parentNode !== host) host.append(extendedBar);
 
     const size = bar.getBoundingClientRect();
@@ -487,7 +546,12 @@
       const t = toast.getBoundingClientRect();
       moveTo(toast, (left + right - t.width) / 2, frame ? b.bottom + 8 : b.top - t.height - 8);
     }
-    if (extended) {
+    if (help.isConnected) {
+      const b = bar.getBoundingClientRect();
+      const h = help.getBoundingClientRect();
+      moveTo(help, (left + right - h.width) / 2, frame ? b.bottom + 8 : b.top - h.height - 8);
+    }
+    if (showExtended) {
       const e = extendedBar.getBoundingClientRect();
       const y = bottom - e.height - (frame ? 12 : size.height + 24);
       moveTo(extendedBar, Math.max(left + 4, (left + right - e.width) / 2), y);
@@ -502,6 +566,9 @@
       extendedBar.remove();
       ghost.remove();
       toast.remove();
+      help.remove();
+      helpOpen = false;
+      sticky = false;
       queue = [];
       erasing = false;
       armed = null;
@@ -509,13 +576,15 @@
       return;
     }
     if (!pending) ghost.remove();
+    for (const [key, b] of buttons) b.style.display = enabled || key === HELP.key ? '' : 'none';
     place(panel);
     const checked = (id) => panel.doc.getElementById(id)?.classList.contains('goog-toolbar-button-checked');
     if (!busy && checked('selectButton')) armed = null;
     const active = pending ? pending.key : erasing ? 'e' : checked('selectButton') ? 'v' : checked('textboxButton') ? 't' : armed;
     for (const [key, b] of buttons) {
-      const on = key === active || (key === MODE.key && extended);
+      const on = key === active || (key === MODE.key && extended) || (key === HELP.key && helpOpen);
       b.style.background = on ? '#e0dfff' : 'transparent';
+      b.style.boxShadow = sticky && pending?.key === key ? 'inset 0 0 0 2px #6965db' : 'none';
       b.setAttribute('aria-pressed', String(on));
     }
   };
@@ -543,6 +612,6 @@
     clearInterval(timer);
     life.abort();
     clearTimeout(toastTimer);
-    [bar, extendedBar, ghost, toast].forEach((el) => el.remove());
+    [bar, extendedBar, ghost, toast, help].forEach((el) => el.remove());
   }, { once: true });
 })();
