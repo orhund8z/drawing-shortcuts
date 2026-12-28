@@ -73,7 +73,7 @@ sync();
 </script></html>`;
 
 const pageHtml = `<!doctype html><html lang="LANG"><style>body{margin:0;font:14px Arial}
-[role=dialog]{position:fixed;inset:20px}h2{margin:0;position:absolute;left:30px;top:30px}
+[role=dialog]{position:fixed;inset:20px}[role=dialog] button{display:none} /* Google does this too */h2{margin:0;position:absolute;left:30px;top:30px}
 .right{position:absolute;right:30px;top:35px}.right span{margin-left:20px}
 #drawing{position:absolute;left:10px;top:100px;width:calc(100% - 20px);height:calc(100% - 110px);border:0}</style>
 <div role="dialog"><div><h2><span>Drawing</span></h2><div class="right"><span id="saved"></span><span>Save and close</span></div></div>

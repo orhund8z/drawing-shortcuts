@@ -84,6 +84,7 @@ test('help_whenOpenInSmallWindow_thenFitsOnScreen', async ({ page }) => {
   await button(page, 'Help and settings (?)').click();
   const help = page.getByRole('region', { name: 'Drawing Shortcuts help' });
   await expect(help).toContainText('Connector');
+  await expect(help.getByRole('link', { name: 'Report a problem' })).toHaveAttribute('href', /drawing-shortcuts\/issues$/);
   const box = await help.boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(640);

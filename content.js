@@ -498,7 +498,8 @@
       + 'To type into a selected shape, start with a capital letter.'));
   const power = document.createElement('button');
   power.type = 'button';
-  power.style.cssText = 'padding:8px 14px;border:1px solid #c4c7c5;border-radius:8px;background:#fff;color:#4b47b8;'
+  // Google hides every <button> in its dialog, so display must be set here.
+  power.style.cssText = 'display:inline-block;padding:8px 14px;border:1px solid #c4c7c5;border-radius:8px;background:#fff;color:#4b47b8;'
     + 'font:600 13px Roboto,Arial,sans-serif;cursor:pointer';
   for (const type of ['pointerdown', 'mousedown', 'mouseup']) {
     help.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); });
@@ -513,7 +514,14 @@
     helpOpen = false;
     refresh();
   });
-  help.append(helpBody, power);
+  const version = globalThis.chrome?.runtime?.getManifest?.().version;
+  const report = node('a', 'color:#4b47b8;text-decoration:none', 'Report a problem');
+  report.href = 'https://github.com/orhund8z/drawing-shortcuts/issues';
+  report.target = '_blank';
+  report.rel = 'noopener noreferrer';
+  const about = node('div', 'margin-top:14px;color:#5f6368;font-size:12px',
+    `${version ? `v${version} · ` : ''}Made by Orhun Dalabasmaz · `, report);
+  help.append(helpBody, power, about);
 
   const toast = document.createElement('div');
   toast.dataset.drawingShortcuts = '';
